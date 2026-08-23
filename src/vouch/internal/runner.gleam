@@ -63,15 +63,22 @@ fn finish(
   state: s,
   outcomes: List(TestOutcome),
   duration: Int,
-  show_crash_reports: Bool,
-  kill_leaked: Bool,
+  cfg: config.Config,
 ) -> Nil {
   let t = tally(outcomes)
+  // Leaks go before the reporter's end-of-run block (todos, failures,
+  // summary): it is a one-line notice, and after a long failures list it
+  // would scroll out of sight. Crash reports stay after the summary — they
+  // are bulky and opt-in.
+  print_leaks(
+    leaked_processes(),
+    cfg.kill_leaked_processes,
+    cfg.show_leaked_processes,
+  )
   let _ = rep.handle(state, event.RunEnd(t, duration))
   let unattributed = unattributed_crash_reports()
   print_unattributed(unattributed)
-  print_leaks(leaked_processes(), kill_leaked)
-  case show_crash_reports {
+  case cfg.show_crash_reports {
     True -> print_crash_reports(all_crash_reports())
     False -> Nil
   }
@@ -117,41 +124,51 @@ fn print_unattributed(
 }
 
 /// Processes a test left running when it ended, killed at that point and
-/// listed here — named by the test that leaked them and by what started
-/// them. Printed on stderr, clear of a machine-read stdout stream. A leak
-/// does not fail the run: the process was cleaned up before it could
-/// pollute a later test, and this report is what keeps that from being
-/// silent. `--keep-leaked-processes` turns the killing off.
+/// counted here, between the last result line and the failures list.
+/// Printed on stderr, clear of a machine-read stdout stream.
+/// A leak does not fail the run: the process was cleaned up before it could
+/// pollute a later test, and this one line is what keeps that from being
+/// silent. `--show-leaked-processes` lists each leak under it, named by the
+/// test that leaked it and by what started it — off by default because a
+/// suite with a known leaky fixture would otherwise repeat the same wall of
+/// lines after every run, which is noise in watch mode.
+/// `--keep-leaked-processes` turns the killing off.
 fn print_leaks(
   leaks: List(#(String, String, outcome.ProcessLeak)),
   kill_leaked: Bool,
+  show_leaked: Bool,
 ) -> Nil {
   case leaks {
     [] -> Nil
     _ -> {
-      term.warn(
+      let headline =
         count(leaks, "leaked process")
         <> case kill_leaked {
-          True -> " killed after the test that started them:"
-          False -> " left running by the test that started them:"
-        },
-      )
-      list.each(leaks, fn(leak) {
-        let #(module, function, origin) = leak
-        io.print_error(
-          "vouch: "
-          <> module
-          <> "."
-          <> function
-          <> " left "
-          <> origin.module
-          <> ":"
-          <> origin.function
-          <> "/"
-          <> int.to_string(origin.arity)
-          <> " running\n",
-        )
-      })
+          True -> " killed after the test that started them"
+          False -> " left running by the test that started them"
+        }
+      case show_leaked {
+        False -> term.warn(headline <> " (--show-leaked-processes lists them)")
+        True -> {
+          term.warn(headline <> ":")
+          list.each(leaks, fn(leak) {
+            let #(module, function, origin) = leak
+            io.print_error(
+              "vouch: "
+              <> module
+              <> "."
+              <> function
+              <> " left "
+              <> origin.module
+              <> ":"
+              <> origin.function
+              <> "/"
+              <> int.to_string(origin.arity)
+              <> " running\n",
+            )
+          })
+        }
+      }
     }
   }
 }
@@ -216,40 +233,23 @@ pub fn target() -> Target {
 @external(javascript, "../../vouch_ffi.mjs", "is_erlang")
 fn is_erlang() -> Bool
 
-pub fn run(
-  rep: Reporter(s),
-  filter: Option(String),
-  timeout_ms: Int,
-  parallel: config.Parallelism,
-  show_crash_reports: Bool,
-  kill_leaked: Bool,
-) -> Nil {
+/// Run the suite under the parsed command-line config, with results going
+/// to `rep`. Which flags apply depends on the target; see
+/// `warn_ineffective_js_flags`.
+pub fn run(rep: Reporter(s), cfg: config.Config) -> Nil {
   case target() {
-    Erlang ->
-      run_beam(
-        rep,
-        filter,
-        timeout_ms,
-        parallel,
-        show_crash_reports,
-        kill_leaked,
-      )
-    JavaScript ->
-      run_js(rep, filter, timeout_ms, parallel, show_crash_reports, kill_leaked)
+    Erlang -> run_beam(rep, cfg)
+    JavaScript -> run_js(rep, cfg)
   }
 }
 
 // On the Erlang target enumeration and invocation are synchronous, so the
 // whole loop is Gleam.
 
-fn run_beam(
-  rep: Reporter(s),
-  filter: Option(String),
-  timeout_ms: Int,
-  parallel: config.Parallelism,
-  show_crash_reports: Bool,
-  kill_leaked: Bool,
-) -> Nil {
+fn run_beam(rep: Reporter(s), cfg: config.Config) -> Nil {
+  let filter = cfg.filter
+  let timeout_ms = cfg.timeout_ms
+  let kill_leaked = cfg.kill_leaked_processes
   capture_diagnostics()
   let started = now_microseconds()
   let candidates =
@@ -276,18 +276,11 @@ fn run_beam(
       rep.init,
       event.RunStart(list.length(tests), list.length(candidates)),
     )
-  let #(state, outcomes) = case workers(parallel) {
+  let #(state, outcomes) = case workers(cfg.parallel) {
     1 -> run_sequential(rep, state, tests, timeout_ms, kill_leaked)
     n -> run_window(rep, tests, [], 0, state, [], timeout_ms, n, kill_leaked)
   }
-  finish(
-    rep,
-    state,
-    list.reverse(outcomes),
-    now_microseconds() - started,
-    show_crash_reports,
-    kill_leaked,
-  )
+  finish(rep, state, list.reverse(outcomes), now_microseconds() - started, cfg)
 }
 
 fn workers(parallel: config.Parallelism) -> Int {
@@ -498,34 +491,36 @@ fn schedulers_online() -> Int
 /// are no crash reports for `--show-crash-reports` to show. A documented
 /// target difference — but a flag that will be ignored deserves a loud
 /// note rather than silence.
-pub fn warn_ineffective_js_flags(
-  timeout_ms: Int,
-  parallel: config.Parallelism,
-  show_crash_reports: Bool,
-  kill_leaked: Bool,
-) -> Nil {
-  case kill_leaked {
+pub fn warn_ineffective_js_flags(cfg: config.Config) -> Nil {
+  case cfg.kill_leaked_processes {
     True -> Nil
     False ->
       term.warn(
         "--keep-leaked-processes has no effect on the JavaScript target — tests run in-process and start no processes to leak",
       )
   }
-  case show_crash_reports {
+  case cfg.show_leaked_processes {
+    False -> Nil
+    True ->
+      term.warn(
+        "--show-leaked-processes has no effect on the JavaScript target — tests run in-process and start no processes to leak",
+      )
+  }
+  case cfg.show_crash_reports {
     False -> Nil
     True ->
       term.warn(
         "--show-crash-reports has no effect on the JavaScript target — there is no BEAM to report crashes",
       )
   }
-  case timeout_ms == config.default_timeout_ms {
+  case cfg.timeout_ms == config.default_timeout_ms {
     True -> Nil
     False ->
       term.warn(
         "--timeout has no effect on the JavaScript target — tests run in-process and cannot be interrupted",
       )
   }
-  case parallel {
+  case cfg.parallel {
     config.Sequential -> Nil
     _ ->
       term.warn(
@@ -534,24 +529,12 @@ pub fn warn_ineffective_js_flags(
   }
 }
 
-fn run_js(
-  rep: Reporter(s),
-  filter: Option(String),
-  timeout_ms: Int,
-  parallel: config.Parallelism,
-  show_crash_reports: Bool,
-  kill_leaked: Bool,
-) -> Nil {
-  warn_ineffective_js_flags(
-    timeout_ms,
-    parallel,
-    show_crash_reports,
-    kill_leaked,
-  )
+fn run_js(rep: Reporter(s), cfg: config.Config) -> Nil {
+  warn_ineffective_js_flags(cfg)
   let started = now_microseconds()
   js_run_tests(
     #(rep.init, [], 0),
-    fn(module, function) { matches(filter, module, function) },
+    fn(module, function) { matches(cfg.filter, module, function) },
     fn(state, total, discovered) {
       let #(st, outs, _) = state
       #(rep.handle(st, event.RunStart(total, discovered)), outs, 0)
@@ -570,14 +553,7 @@ fn run_js(
     },
     fn(state) {
       let #(st, outs, _) = state
-      finish(
-        rep,
-        st,
-        list.reverse(outs),
-        now_microseconds() - started,
-        show_crash_reports,
-        kill_leaked,
-      )
+      finish(rep, st, list.reverse(outs), now_microseconds() - started, cfg)
     },
   )
 }

@@ -46,6 +46,12 @@ pub type Config {
     /// is linked to something outside the test's tree — killing it would
     /// propagate.
     kill_leaked_processes: Bool,
+    /// List every leaked process before the failures list, one line per
+    /// leak naming the test and what it started. Off by default: a suite with
+    /// a known leaky fixture would otherwise print a wall of identical
+    /// lines after every run, which is noise in watch mode. A one-line
+    /// count is always printed when something leaked.
+    show_leaked_processes: Bool,
   )
 }
 
@@ -63,6 +69,7 @@ pub fn from_args(args: List(String)) -> Result(Config, String) {
       parallel: Sequential,
       show_crash_reports: False,
       kill_leaked_processes: True,
+      show_leaked_processes: False,
     ),
   )
 }
@@ -108,6 +115,8 @@ fn parse(args: List(String), config: Config) -> Result(Config, String) {
       parse(rest, Config(..config, show_crash_reports: True))
     ["--keep-leaked-processes", ..rest] ->
       parse(rest, Config(..config, kill_leaked_processes: False))
+    ["--show-leaked-processes", ..rest] ->
+      parse(rest, Config(..config, show_leaked_processes: True))
     [arg, ..] ->
       case string.starts_with(arg, "-") {
         True -> Error(usage("unknown option: " <> arg))
@@ -154,8 +163,12 @@ fn usage(problem: String) -> String {
   <> "                  that died during the run, after the summary (Erlang)\n"
   <> "  --keep-leaked-processes\n"
   <> "                  do not kill the processes a test leaves running when\n"
-  <> "                  it ends; they are killed and reported by default\n"
+  <> "                  it ends; they are killed and counted by default\n"
   <> "                  (Erlang)\n"
+  <> "  --show-leaked-processes\n"
+  <> "                  list every leaked process before the failures list,\n"
+  <> "                  named by the test and by what started it; by default\n"
+  <> "                  only the count is printed (Erlang)\n"
   <> "  --color=mode    console colour: auto (default), always, never;\n"
   <> "                  auto respects NO_COLOR and non-TTY output\n"
   <> "\n"

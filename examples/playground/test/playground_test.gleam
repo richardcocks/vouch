@@ -11,6 +11,9 @@
 ////   gleam test -- --show-crash-reports
 ////                                     - plus the full BEAM crash report
 ////                                       from background_job_test's worker
+////   gleam test -- --show-leaked-processes
+////                                     - list leaky_worker_test's worker
+////                                       by name, not just count it
 ////   gleam test -- --keep-leaked-processes
 ////                                     - leave leaky_worker_test's worker
 ////                                       running instead of killing it
@@ -42,8 +45,9 @@ pub fn background_job_test() {
 
 /// Starts a worker and returns while it is still running. The test passes —
 /// leaking a process is not a failure — but on the BEAM vouch kills the
-/// worker at the end of this test and lists it after the summary, so it
-/// cannot pollute a later test. (On JavaScript there is no worker at all.)
+/// worker at the end of this test and counts it before the failures list
+/// (listed by name with --show-leaked-processes), so it cannot pollute a
+/// later test. (On JavaScript there is no worker at all.)
 pub fn leaky_worker_test() {
   playground.start_long_worker()
   assert playground.add(2, 2) == 4

@@ -155,9 +155,15 @@ pub fn playground_crash_reports_e2e_test() {
 @target(erlang)
 /// leaky_worker_test's worker is still running when the test ends. The test
 /// passes — leaking is not a failure — and the worker is killed there and
-/// listed after the summary, named by the test and by what started it.
-/// `--keep-leaked-processes` leaves it running and says so.
+/// counted before the failures list in one line that names the listing
+/// flag. The
+/// per-leak line, naming the test and what it started, only appears with
+/// `--show-leaked-processes`, so a known leak is not a wall of repeated
+/// noise in watch mode. `--keep-leaked-processes` leaves it running and
+/// says so.
 pub fn playground_leaked_process_e2e_test() {
+  let leak_line =
+    "vouch: playground_test.leaky_worker_test left playground:start_long_worker/0 running"
   let assert Ok(#(_, killed)) =
     run_command_merged(
       "gleam",
@@ -166,14 +172,26 @@ pub fn playground_leaked_process_e2e_test() {
     )
   // Leaking is not a failure: the test itself passes.
   assert string.contains(killed, "ok    playground_test.leaky_worker_test")
+  // The count sits after the result lines and before the failures list,
+  // where a one-liner is not lost under the failure details.
+  let assert Ok(#(before_failures, _)) = string.split_once(killed, "Failures:")
   assert string.contains(
-    killed,
+    before_failures,
+    "vouch: 1 leaked process killed after the test that started them (--show-leaked-processes lists them)",
+  )
+  assert !string.contains(killed, leak_line)
+
+  let assert Ok(#(_, listed)) =
+    run_command_merged(
+      "gleam",
+      ["test", "--", "--color=never", "--show-leaked-processes"],
+      "examples/playground",
+    )
+  assert string.contains(
+    listed,
     "vouch: 1 leaked process killed after the test that started them:",
   )
-  assert string.contains(
-    killed,
-    "vouch: playground_test.leaky_worker_test left playground:start_long_worker/0 running",
-  )
+  assert string.contains(listed, leak_line)
 
   let assert Ok(#(_, kept)) =
     run_command_merged(
@@ -183,8 +201,9 @@ pub fn playground_leaked_process_e2e_test() {
     )
   assert string.contains(
     kept,
-    "vouch: 1 leaked process left running by the test that started them:",
+    "vouch: 1 leaked process left running by the test that started them (--show-leaked-processes lists them)",
   )
+  assert !string.contains(kept, leak_line)
 }
 
 @target(erlang)
