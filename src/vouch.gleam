@@ -49,61 +49,23 @@ fn run_tests(args: List(String)) -> Nil {
       let color = term.should_use_color(cfg.color)
       case cfg.format, cfg.junit {
         config.Console, None ->
-          runner.run(
-            console.reporter(cfg.filter, color),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
-          )
+          runner.run(console.reporter(cfg.filter, color), cfg)
         config.Console, Some(path) ->
           runner.run(
             reporter.pair(
               console.reporter(cfg.filter, color),
               junit.reporter(path),
             ),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
+            cfg,
           )
-        config.Json, None ->
-          runner.run(
-            jsonl.reporter(),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
-          )
+        config.Json, None -> runner.run(jsonl.reporter(), cfg)
         config.Json, Some(path) ->
-          runner.run(
-            reporter.pair(jsonl.reporter(), junit.reporter(path)),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
-          )
-        config.TeamCity, None ->
-          runner.run(
-            teamcity.reporter(),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
-          )
+          runner.run(reporter.pair(jsonl.reporter(), junit.reporter(path)), cfg)
+        config.TeamCity, None -> runner.run(teamcity.reporter(), cfg)
         config.TeamCity, Some(path) ->
           runner.run(
             reporter.pair(teamcity.reporter(), junit.reporter(path)),
-            cfg.filter,
-            cfg.timeout_ms,
-            cfg.parallel,
-            cfg.show_crash_reports,
-            cfg.kill_leaked_processes,
+            cfg,
           )
       }
     }

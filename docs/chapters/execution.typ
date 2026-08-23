@@ -59,7 +59,10 @@ it by default. At the claim the collector already knows which descendants
 are still alive, from the `spawn` and `spawned` messages `procs` delivers
 alongside the exits. Those are killed in spawn order, so an ancestor dies
 before anything it would restart, and recorded as leaks for the end of the
-run. Order matters throughout: the flush comes first, so every death the
+run, where they are counted in one line; `--show-leaked-processes` lists
+each by the test that leaked it and what started it, kept opt-in so a known
+leaky fixture does not repeat a wall of lines after every watch-mode run.
+Order matters throughout: the flush comes first, so every death the
 test caused on its own is accounted for before the runner causes any; then
 the collector is switched to discarding, so vouch's own kills are not
 reported back as the test's crashes (the trap `killed` sets, since it is not

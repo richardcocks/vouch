@@ -813,6 +813,7 @@ pub fn config_defaults_test() {
       parallel: config.Sequential,
       show_crash_reports: False,
       kill_leaked_processes: True,
+      show_leaked_processes: False,
     ))
 }
 
@@ -827,6 +828,7 @@ pub fn config_format_and_filter_test() {
       parallel: config.Sequential,
       show_crash_reports: False,
       kill_leaked_processes: True,
+      show_leaked_processes: False,
     ))
   assert config.from_args([
       "--filter=decode",
@@ -842,6 +844,7 @@ pub fn config_format_and_filter_test() {
       parallel: config.Sequential,
       show_crash_reports: False,
       kill_leaked_processes: True,
+      show_leaked_processes: False,
     ))
 }
 
@@ -883,6 +886,15 @@ pub fn config_keep_leaked_processes_test() {
   let assert Ok(config.Config(kill_leaked_processes: False, ..)) =
     config.from_args(["--keep-leaked-processes"])
   let assert Error(_) = config.from_args(["--keep-leaked-processes=no"])
+}
+
+/// The per-leak listing is opt-in; a run only counts leaks by default.
+pub fn config_show_leaked_processes_test() {
+  let assert Ok(config.Config(show_leaked_processes: False, ..)) =
+    config.from_args([])
+  let assert Ok(config.Config(show_leaked_processes: True, ..)) =
+    config.from_args(["--show-leaked-processes"])
+  let assert Error(_) = config.from_args(["--show-leaked-processes=yes"])
 }
 
 pub fn config_color_test() {
